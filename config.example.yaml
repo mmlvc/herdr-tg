@@ -13,6 +13,9 @@ allowed_user_id: 123456789
 hc_bin: "hc"
 data_dir: "~/.herdr-tg"
 
+# Herdr Desktop Space ID for auto-opening spawned tabs (defaults to dedicated "Telegram" space; set "off" to keep headless)
+# herdr_space: "sp74656c656772616d0000000000000001"
+
 # Default CLI launched on a new post without prefix: pi | agy | claude | cmd
 default_engine: "pi"
 pi_args: []

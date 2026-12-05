@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { resolveHomePath } from "./config.ts";
@@ -36,6 +37,21 @@ export class HerdrTgBridge {
   private sessionFilePath(threadId: number, machine?: string): string {
     const dir = machine ? `.herdr-tg/sessions` : path.join(this.config.data_dir, "sessions");
     return (machine ? path.posix.join : path.join)(dir, `tg-${threadId}.jsonl`);
+  }
+
+  private buildTerminalLabels(threadId: number, projectAlias: string, project?: ProjectConfig): Record<string, string> {
+    const labels: Record<string, string> = {
+      herdr_tg: "1",
+      tg_thread: String(threadId),
+      herdr_tg_project: projectAlias,
+    };
+    const rawSpace = project?.herdr_space !== undefined ? project.herdr_space : this.config.herdr_space;
+    const spaceId = rawSpace?.trim();
+    if (spaceId) {
+      labels["herdr.space"] = spaceId;
+      labels["herdr.tab"] = `tb${crypto.randomBytes(16).toString("hex")}`;
+    }
+    return labels;
   }
 
   private async attachIntoTerminal(
@@ -190,11 +206,7 @@ export class HerdrTgBridge {
       name: termName,
       cwd: project.cwd,
       machine: project.machine,
-      labels: {
-        herdr_tg: "1",
-        tg_thread: String(threadId),
-        herdr_tg_project: projectAlias,
-      },
+      labels: this.buildTerminalLabels(threadId, projectAlias, project),
       argv,
     });
 
@@ -345,11 +357,7 @@ export class HerdrTgBridge {
           name: newName,
           cwd: rec.cwd,
           machine: rec.machine,
-          labels: {
-            herdr_tg: "1",
-            tg_thread: String(threadId),
-            herdr_tg_project: rec.project,
-          },
+          labels: this.buildTerminalLabels(threadId, rec.project, project),
           argv,
         });
         rec.terminal_addr = respawned.address;

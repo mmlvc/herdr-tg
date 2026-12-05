@@ -3,6 +3,7 @@ export type EngineKind = "pi" | "agy" | "claude" | "cmd";
 export interface ProjectConfig {
   cwd: string;
   machine?: string;
+  herdr_space?: string;
   keywords?: string[];
   default_engine?: EngineKind;
   pi_args?: string[];
@@ -17,6 +18,7 @@ export interface AppConfig {
   allowed_user_id: number;
   hc_bin: string;
   data_dir: string;
+  herdr_space?: string;
   default_project?: string;
   default_engine: EngineKind;
   openai_api_key?: string;

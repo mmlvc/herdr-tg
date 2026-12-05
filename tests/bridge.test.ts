@@ -19,6 +19,7 @@ function createHarness(workdir: string, dataDir: string, defaultProject?: string
     allowed_user_id: 77,
     hc_bin: "hc",
     data_dir: dataDir,
+    herdr_space: "sp74656c656772616d0000000000000001",
     ...(defaultProject ? { default_project: defaultProject } : {}),
     default_engine: "pi",
     pi_args: [],
@@ -163,6 +164,8 @@ describe("HerdrTgBridge E2E", () => {
     assert.equal(h.runs.length, 1);
     assert.equal(h.runs[0].labels.herdr_tg, "1");
     assert.equal(h.runs[0].labels.tg_thread, "9001");
+    assert.equal(h.runs[0].labels["herdr.space"], "sp74656c656772616d0000000000000001");
+    assert.match(h.runs[0].labels["herdr.tab"], /^tb[0-9a-f]{32}$/);
     const rec = h.state.getThread(9001)!;
     assert.equal(rec.terminal_addr, "t1");
     assert.equal(rec.engine, "pi");
@@ -244,7 +247,31 @@ describe("HerdrTgBridge E2E", () => {
     assert.ok(h.runs[1].argv.includes("--session"));
     assert.ok(h.runs[1].argv.includes(rec.session_file));
     assert.ok(h.runs[1].argv.includes("Продолжай после рестарта"));
+    assert.equal(h.runs[1].labels["herdr.space"], "sp74656c656772616d0000000000000001");
+    assert.match(h.runs[1].labels["herdr.tab"], /^tb[0-9a-f]{32}$/);
+    assert.notEqual(h.runs[1].labels["herdr.tab"], h.runs[0].labels["herdr.tab"]);
     assert.equal(h.state.getThread(9001)?.terminal_addr, "t2");
+  });
+
+  it("omits herdr.space and herdr.tab when herdr_space is disabled globally or per project", async () => {
+    const root = tmpDir("herdr-tg-headless-");
+    const workdir = path.join(root, "repo");
+    const dataDir = path.join(root, "data");
+    fs.mkdirSync(workdir, { recursive: true });
+
+    const h = createHarness(workdir, dataDir);
+    delete h.config.herdr_space;
+    await h.bridge.handleChannelPost(9300, 70, "#shop Check pricehub", []);
+    assert.equal(h.runs.length, 1);
+    assert.equal(h.runs[0].labels["herdr.space"], undefined);
+    assert.equal(h.runs[0].labels["herdr.tab"], undefined);
+
+    h.config.herdr_space = "sp74656c656772616d0000000000000001";
+    h.config.projects.jam.herdr_space = "";
+    await h.bridge.handleChannelPost(9301, 71, "#jam Fix canvas", []);
+    assert.equal(h.runs.length, 2);
+    assert.equal(h.runs[1].labels["herdr.space"], undefined);
+    assert.equal(h.runs[1].labels["herdr.tab"], undefined);
   });
 
   it("handles pending-thread comments (exact match, multi-match buttons, unknown project) and __home__ picker", async () => {

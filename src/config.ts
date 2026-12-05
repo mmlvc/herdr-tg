@@ -5,6 +5,15 @@ import { parse as parseYaml } from "yaml";
 import type { AppConfig, EngineKind, ProjectConfig } from "./types.ts";
 
 const VALID_ENGINES = new Set<EngineKind>(["pi", "agy", "claude", "cmd"]);
+export const DEFAULT_HERDR_SPACE = "sp74656c656772616d0000000000000001";
+
+export function normalizeHerdrSpace(raw: unknown): string | undefined {
+  if (raw === false) return undefined;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || /^(off|none)$/i.test(trimmed)) return undefined;
+  return trimmed.replace(/^[^/]+\//, "");
+}
 
 export function expandEnvVars(raw: string): string {
   return raw.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name: string) => process.env[name] ?? "");
@@ -72,6 +81,7 @@ export function loadConfig(filePath?: string): AppConfig {
     projects[alias] = {
       cwd: machine ? rawCwd : path.resolve(resolveHomePath(rawCwd)),
       ...(machine ? { machine } : {}),
+      ...(p.herdr_space !== undefined ? { herdr_space: normalizeHerdrSpace(p.herdr_space) ?? "" } : {}),
       ...(Array.isArray(p.keywords) ? { keywords: strArr(p.keywords) } : {}),
       ...(typeof p.default_engine === "string" ? { default_engine: asEngine(p.default_engine, defaultEngine) } : {}),
       ...(Array.isArray(p.pi_args) ? { pi_args: strArr(p.pi_args) } : {}),
@@ -92,6 +102,7 @@ export function loadConfig(filePath?: string): AppConfig {
   }
 
   const rawDataDir = typeof raw.data_dir === "string" && raw.data_dir.trim() ? raw.data_dir.trim() : "~/.herdr-tg";
+  const herdrSpace = raw.herdr_space === undefined ? DEFAULT_HERDR_SPACE : normalizeHerdrSpace(raw.herdr_space);
   const optStr = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
   return {
     bot_token: botToken,
@@ -100,6 +111,7 @@ export function loadConfig(filePath?: string): AppConfig {
     allowed_user_id: allowedUserId,
     hc_bin: typeof raw.hc_bin === "string" && raw.hc_bin.trim() ? raw.hc_bin.trim() : "hc",
     data_dir: path.resolve(resolveHomePath(rawDataDir)),
+    ...(herdrSpace ? { herdr_space: herdrSpace } : {}),
     default_project: defaultProject,
     default_engine: defaultEngine,
     openai_api_key: optStr(raw.openai_api_key) ?? optStr(process.env.OPENAI_API_KEY),
