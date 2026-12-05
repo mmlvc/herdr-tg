@@ -1,10 +1,13 @@
+import os from "node:os";
 import path from "node:path";
+import { resolveHomePath } from "./config.ts";
 import { collectNewAgentOsArtifacts, computeScreenDelta, extractPiAssistantDelta, splitTelegramText } from "./output.ts";
 import { buildEngineArgv, makeSlug, parsePost } from "./router.ts";
 import type { StateStore } from "./state.ts";
-import type { AppConfig, HcClient, HcTerminal, InlineButton, ParsedPost, TelegramClient, ThreadRecord } from "./types.ts";
+import type { AppConfig, HcClient, HcTerminal, InlineButton, ParsedPost, ProjectConfig, TelegramClient } from "./types.ts";
 
 const STATUS_THROTTLE_MS = 3000;
+const HOME_ALIAS = "__home__";
 
 export class HerdrTgBridge {
   private readonly config: AppConfig;
@@ -56,6 +59,33 @@ export class HerdrTgBridge {
     return `${body}\n\nAttached files:\n${paths.map((p) => `- ${p}`).join("\n")}`;
   }
 
+  private buildProjectButtons(threadId: number, aliases: string[]): InlineButton[][] {
+    const candidates = aliases.slice(0, 12);
+    const rows: InlineButton[][] = [];
+    for (let i = 0; i < candidates.length; i += 2) {
+      rows.push(
+        candidates.slice(i, i + 2).map((alias) => ({
+          text: `#${alias}`,
+          data: `pick:${threadId}:${alias}`,
+        })),
+      );
+    }
+    rows.push([{ text: "🏠 ~ (home)", data: `pick:${threadId}:${HOME_ALIAS}` }]);
+    return rows;
+  }
+
+  private matchProjectsByQuery(query: string): string[] {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const matches: string[] = [];
+    for (const [alias, proj] of Object.entries(this.config.projects)) {
+      if (alias.toLowerCase().includes(q) || (proj.keywords ?? []).some((k) => k.toLowerCase().includes(q))) {
+        matches.push(alias);
+      }
+    }
+    return matches;
+  }
+
   async handleChannelPost(
     threadId: number,
     channelMsgId: number | undefined,
@@ -64,22 +94,15 @@ export class HerdrTgBridge {
   ): Promise<void> {
     return this.withThreadLock(threadId, async () => {
       if (this.state.getThread(threadId)) return;
+      await this.tg.react?.(threadId, "👀");
+      await this.tg.sendTyping?.(threadId);
+
       const parsed = parsePost(text, this.config);
       if (!parsed.project) {
-        const candidates = parsed.candidates.slice(0, 8);
-        const rows: InlineButton[][] = [];
-        for (let i = 0; i < candidates.length; i += 2) {
-          rows.push(
-            candidates.slice(i, i + 2).map((alias) => ({
-              text: `#${alias}`,
-              data: `pick:${threadId}:${alias}`,
-            })),
-          );
-        }
         const msgId = await this.tg.sendComment(
           threadId,
-          "В каком проекте запустить? Выбери ниже:",
-          rows,
+          "В каком проекте запустить? Выбери кнопкой или ответь названием/путём:",
+          this.buildProjectButtons(threadId, parsed.candidates),
         );
         this.state.setPending({
           thread_id: threadId,
@@ -91,20 +114,37 @@ export class HerdrTgBridge {
         });
         return;
       }
-      await this.launchThread(threadId, channelMsgId, parsed.project, parsed, localAttachments);
+      await this.launchThread(threadId, channelMsgId, parsed.project, this.config.projects[parsed.project], parsed, localAttachments);
     });
   }
 
   async handleProjectPick(threadId: number, projectAlias: string): Promise<void> {
     return this.withThreadLock(threadId, async () => {
       const pending = this.state.getPending(threadId);
-      if (!pending || !this.config.projects[projectAlias]) return;
+      if (!pending) return;
+      if (projectAlias === HOME_ALIAS) {
+        this.state.deletePending(threadId);
+        const parsed = parsePost(pending.text, this.config);
+        await this.launchThread(
+          threadId,
+          pending.channel_msg_id,
+          "home",
+          { cwd: os.homedir() },
+          parsed,
+          pending.attachments,
+          pending.prompt_msg_id,
+        );
+        return;
+      }
+      const proj = this.config.projects[projectAlias];
+      if (!proj) return;
       this.state.deletePending(threadId);
       const parsed = parsePost(`#${projectAlias} ${pending.text}`.trim(), this.config);
       await this.launchThread(
         threadId,
         pending.channel_msg_id,
         projectAlias,
+        proj,
         parsed,
         pending.attachments,
         pending.prompt_msg_id,
@@ -116,11 +156,11 @@ export class HerdrTgBridge {
     threadId: number,
     channelMsgId: number | undefined,
     projectAlias: string,
+    project: ProjectConfig,
     parsed: ParsedPost,
     localAttachments: string[],
     reuseStatusMsgId?: number,
   ): Promise<void> {
-    const project = this.config.projects[projectAlias];
     const slug = makeSlug(parsed.prompt || parsed.raw_text);
     const termName = `${slug}-${threadId}`;
     const sessionFile = parsed.engine === "pi" ? this.sessionFilePath(threadId, project.machine) : undefined;
@@ -163,6 +203,7 @@ export class HerdrTgBridge {
       await this.hc.send(term.address, this.formatPromptWithAttachments(parsed.prompt, landed));
     }
 
+    await this.tg.react?.(threadId, "⚡");
     const statusLine = `▶ Запущен в Herdr: \`${term.address}\` (\`${parsed.engine}\` · \`${projectAlias}\`)`;
     let statusMsgId = reuseStatusMsgId;
     if (statusMsgId) {
@@ -187,19 +228,88 @@ export class HerdrTgBridge {
       last_jsonl_offset: 0,
       status_msg_id: statusMsgId,
       status_updated_ms: Date.now(),
+      last_user_msg_id: threadId,
       created_at: now,
       updated_at: now,
     });
   }
 
-  async handleComment(threadId: number, text: string, localAttachments: string[]): Promise<void> {
+  async handleComment(
+    threadId: number,
+    text: string,
+    localAttachments: string[],
+    commentMsgId?: number,
+  ): Promise<void> {
     return this.withThreadLock(threadId, async () => {
-      const rec = this.state.getThread(threadId);
-      if (!rec) return;
+      if (commentMsgId) await this.tg.react?.(commentMsgId, "👀");
+      await this.tg.sendTyping?.(threadId);
 
       const trimmed = text.trim();
+      const rec = this.state.getThread(threadId);
+      if (!rec) {
+        const pending = this.state.getPending(threadId);
+        if (!pending) {
+          if (commentMsgId) await this.tg.react?.(commentMsgId, "🤔");
+          await this.tg.sendComment(threadId, "⚠ У этого поста нет активного терминала. Создай новый пост в канале.");
+          return;
+        }
+
+        if (/^(\/|~\/)/.test(trimmed)) {
+          const customPath = trimmed.split(/\s+/)[0];
+          const customCwd = path.resolve(resolveHomePath(customPath));
+          this.state.deletePending(threadId);
+          const parsed = parsePost(pending.text, this.config);
+          await this.launchThread(
+            threadId,
+            pending.channel_msg_id,
+            path.basename(customCwd) || "custom",
+            { cwd: customCwd },
+            parsed,
+            [...pending.attachments, ...localAttachments],
+            pending.prompt_msg_id,
+          );
+          if (commentMsgId) await this.tg.react?.(commentMsgId, "⚡");
+          return;
+        }
+
+        const matches = this.matchProjectsByQuery(trimmed);
+        if (matches.length === 1) {
+          const chosen = matches[0];
+          this.state.deletePending(threadId);
+          const parsed = parsePost(`#${chosen} ${pending.text}`.trim(), this.config);
+          await this.launchThread(
+            threadId,
+            pending.channel_msg_id,
+            chosen,
+            this.config.projects[chosen],
+            parsed,
+            [...pending.attachments, ...localAttachments],
+            pending.prompt_msg_id,
+          );
+          if (commentMsgId) await this.tg.react?.(commentMsgId, "⚡");
+          return;
+        }
+
+        if (matches.length > 1) {
+          await this.tg.sendComment(
+            threadId,
+            `Найдено несколько проектов по «${trimmed}» — выбери нужный:`,
+            this.buildProjectButtons(threadId, matches),
+          );
+          return;
+        }
+
+        if (commentMsgId) await this.tg.react?.(commentMsgId, "🤔");
+        await this.tg.sendComment(
+          threadId,
+          `Проект «${trimmed || "?"}» не найден в config.yaml. Выбери кнопкой выше или укажи путь (например \`~/src/...\`).`,
+        );
+        return;
+      }
+
       if (/^\/stop\b/i.test(trimmed)) {
         await this.hc.interrupt(rec.terminal_addr);
+        if (commentMsgId) await this.tg.react?.(commentMsgId, "⚡");
         await this.tg.sendComment(threadId, "⏹ Остановлен текущий ход (`interrupt`).");
         return;
       }
@@ -207,23 +317,21 @@ export class HerdrTgBridge {
         await this.hc.kill(rec.terminal_addr);
         rec.last_status = "finished";
         this.state.upsertThread(rec);
+        if (commentMsgId) await this.tg.react?.(commentMsgId, "👍");
         await this.tg.sendComment(threadId, "✖ Терминал закрыт.");
         return;
       }
       if (/^\/screen\b/i.test(trimmed)) {
         const screen = await this.hc.read(rec.terminal_addr, 40);
         const clipped = screen.trim().slice(-3500) || "(пустой экран)";
+        if (commentMsgId) await this.tg.react?.(commentMsgId, "👍");
         await this.tg.sendComment(threadId, `\`\`\`\n${clipped}\n\`\`\``);
         return;
       }
 
       const live = await this.hc.get(rec.terminal_addr);
       if (!live || live.state === "finished") {
-        const project = this.config.projects[rec.project];
-        if (!project) {
-          await this.tg.sendComment(threadId, `⚠ Проект \`${rec.project}\` больше не найден в config.yaml.`);
-          return;
-        }
+        const project: ProjectConfig = this.config.projects[rec.project] ?? { cwd: rec.cwd, machine: rec.machine };
         const newName = `${makeSlug(rec.terminal_name)}-${threadId}-${Date.now().toString(36).slice(-3)}`;
         const needsRemotePut = Boolean(rec.machine && localAttachments.length > 0 && rec.engine !== "cmd");
         const argv = buildEngineArgv(rec.engine, needsRemotePut ? "" : this.formatPromptWithAttachments(trimmed, localAttachments), {
@@ -248,11 +356,13 @@ export class HerdrTgBridge {
         rec.terminal_name = newName;
         rec.last_turn = respawned.turn ?? 0;
         rec.last_status = respawned.status?.state ?? "working";
+        if (commentMsgId) rec.last_user_msg_id = commentMsgId;
         this.state.upsertThread(rec);
         if (needsRemotePut) {
           const landed = await this.attachIntoTerminal(respawned.address, rec.machine, localAttachments);
           await this.hc.send(respawned.address, this.formatPromptWithAttachments(trimmed, landed));
         }
+        if (commentMsgId) await this.tg.react?.(commentMsgId, "⚡");
         await this.tg.sendComment(threadId, `↻ Возобновлён терминал в Herdr: \`${respawned.address}\``);
         return;
       }
@@ -261,6 +371,11 @@ export class HerdrTgBridge {
       const payload = this.formatPromptWithAttachments(trimmed, landed);
       if (payload) {
         await this.hc.send(rec.terminal_addr, payload);
+        if (commentMsgId) {
+          rec.last_user_msg_id = commentMsgId;
+          this.state.upsertThread(rec);
+          await this.tg.react?.(commentMsgId, "⚡");
+        }
       }
     });
   }
@@ -357,6 +472,8 @@ export class HerdrTgBridge {
             await this.tg.sendComment(current.thread_id, `🔗 PR: ${arts.prUrl}`);
           }
         }
+
+        await this.tg.react?.(current.last_user_msg_id ?? current.thread_id, "👍");
 
         if (current.status_msg_id) {
           const doneLabel = term.state === "finished"

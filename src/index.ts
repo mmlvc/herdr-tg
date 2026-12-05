@@ -58,6 +58,12 @@ function createGrammyClient(bot: Bot, groupId: number): TelegramClient {
         ...(caption ? { caption } : {}),
       });
     },
+    async react(messageId: number, emoji: string): Promise<void> {
+      await bot.api.setMessageReaction(groupId, messageId, [{ type: "emoji", emoji: emoji as any }]).catch(() => {});
+    },
+    async sendTyping(threadId: number): Promise<void> {
+      await bot.api.sendChatAction(groupId, "typing", { message_thread_id: threadId }).catch(() => {});
+    },
   };
 }
 
@@ -239,6 +245,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
     // 1. Automatic forward from the linked channel = new channel post -> new Herdr terminal
     if (msg.is_automatic_forward && msg.sender_chat?.id === config.channel_id) {
+      void tg.react?.(msg.message_id, "👀");
       const media = await downloadInboundMedia(bot, config.bot_token, downloadsDir, ctx, transcribeOpts)
         .catch(() => ({ attachments: [], transcripts: [] }));
       const text = combineTextAndTranscripts(msg.text || msg.caption || "", media.transcripts);
@@ -276,7 +283,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     }
 
     // 2. Authorized comment inside a channel post's thread
-    const isAuthorized = msg.from?.id === config.allowed_user_id || msg.sender_chat?.id === config.channel_id;
+    const isAuthorized =
+      msg.from?.id === config.allowed_user_id ||
+      msg.sender_chat?.id === config.channel_id ||
+      msg.sender_chat?.id === config.discussion_group_id;
     if (!isAuthorized) return;
 
     const threadId = msg.message_thread_id ?? msg.reply_to_message?.message_id;
@@ -286,7 +296,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     if (/^\/id\b/i.test(rawText)) {
       await tg.sendComment(
         threadId,
-        `channel_id: \`${config.channel_id}\`\ndiscussion_group_id: \`${config.discussion_group_id}\`\nthread_id: \`${threadId}\`\nuser_id: \`${msg.from?.id ?? "channel"}\``,
+        `channel_id: \`${config.channel_id}\`\ndiscussion_group_id: \`${config.discussion_group_id}\`\nthread_id: \`${threadId}\`\nuser_id: \`${msg.from?.id ?? msg.sender_chat?.id ?? "unknown"}\``,
       );
       return;
     }
@@ -296,7 +306,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     const text = combineTextAndTranscripts(rawText, media.transcripts);
     if (!text && media.attachments.length === 0) return;
 
-    await bridge.handleComment(threadId, text, media.attachments);
+    await bridge.handleComment(threadId, text, media.attachments, msg.message_id);
   });
 
   bot.on("callback_query:data", async (ctx) => {

@@ -96,6 +96,8 @@ function createHarness(workdir: string, dataDir: string, defaultProject?: string
   const comments: Array<{ id: number; threadId: number; text: string; buttons?: InlineButton[][] }> = [];
   const edits: Array<{ id: number; text: string }> = [];
   const photos: Array<{ threadId: number; names: string[]; caption?: string }> = [];
+  const reactions: Array<{ messageId: number; emoji: string }> = [];
+  const typings: number[] = [];
 
   const tg: TelegramClient = {
     async sendComment(threadId, text, buttons) {
@@ -110,6 +112,12 @@ function createHarness(workdir: string, dataDir: string, defaultProject?: string
       photos.push({ threadId, names: list.map((x) => x.name), caption });
     },
     async sendDocument() {},
+    async react(messageId, emoji) {
+      reactions.push({ messageId, emoji });
+    },
+    async sendTyping(threadId) {
+      typings.push(threadId);
+    },
   };
 
   const state = new StateStore(dataDir);
@@ -126,6 +134,8 @@ function createHarness(workdir: string, dataDir: string, defaultProject?: string
     comments,
     edits,
     photos,
+    reactions,
+    typings,
     setScreenText: (s: string) => { screenText = s; },
   };
 }
@@ -139,13 +149,17 @@ describe("HerdrTgBridge E2E", () => {
 
     const h = createHarness(workdir, dataDir);
 
-    // 1. Ambiguous post -> asks with inline buttons; picking #shop launches Pi with --session
+    // 1. Ambiguous post -> asks with inline buttons (including home); picking #shop launches Pi with --session
     await h.bridge.handleChannelPost(9001, 51, "Аня просит проверить синхронизацию", []);
     assert.equal(h.runs.length, 0);
     assert.equal(h.comments.length, 1);
     assert.deepEqual(h.comments[0].buttons?.[0].map((b) => b.data), ["pick:9001:shop", "pick:9001:jam"]);
+    assert.equal(h.comments[0].buttons?.[1]?.[0].data, "pick:9001:__home__");
+    assert.deepEqual(h.reactions[0], { messageId: 9001, emoji: "👀" });
+    assert.ok(h.typings.includes(9001));
 
     await h.bridge.handleProjectPick(9001, "shop");
+    assert.ok(h.reactions.some((r) => r.messageId === 9001 && r.emoji === "⚡"));
     assert.equal(h.runs.length, 1);
     assert.equal(h.runs[0].labels.herdr_tg, "1");
     assert.equal(h.runs[0].labels.tg_thread, "9001");
@@ -180,6 +194,7 @@ describe("HerdrTgBridge E2E", () => {
     assert.ok(h.comments.some((c) => c.text === "Причина: таймаут API Ozon."));
     assert.equal(h.photos.length, 1);
     assert.deepEqual(h.photos[0].names, ["proof.png"]);
+    assert.ok(h.reactions.some((r) => r.messageId === 9001 && r.emoji === "👍"));
 
     // 3. User opens Herdr manually and types a follow-up directly in t1!
     // Thread must stay synced, user's manual message MUST NOT be echoed to Telegram, ONLY assistant's new reply!
@@ -209,25 +224,64 @@ describe("HerdrTgBridge E2E", () => {
     assert.deepEqual(h.sentInputs.at(-1), { addr: "t1", text: "/approve", force: true });
 
     // 5. Telegram comment forwards text, /screen reads screen, /stop interrupts, /kill finishes
-    await h.bridge.handleComment(9001, "Скинь дифф", []);
+    await h.bridge.handleComment(9001, "Скинь дифф", [], 777);
     assert.deepEqual(h.sentInputs.at(-1), { addr: "t1", text: "Скинь дифф", force: false });
+    assert.ok(h.reactions.some((r) => r.messageId === 777 && r.emoji === "⚡"));
 
     h.setScreenText("Output line 1\nOutput line 2\n");
-    await h.bridge.handleComment(9001, "/screen", []);
+    await h.bridge.handleComment(9001, "/screen", [], 778);
     assert.match(h.comments.at(-1)!.text, /Output line 2/);
 
-    await h.bridge.handleComment(9001, "/stop", []);
+    await h.bridge.handleComment(9001, "/stop", [], 779);
     assert.deepEqual(h.interrupts, ["t1"]);
 
-    await h.bridge.handleComment(9001, "/kill", []);
+    await h.bridge.handleComment(9001, "/kill", [], 780);
     assert.deepEqual(h.kills, ["t1"]);
 
     // 6. Commenting on a finished thread automatically respawns Pi with the same --session file!
-    await h.bridge.handleComment(9001, "Продолжай после рестарта", []);
+    await h.bridge.handleComment(9001, "Продолжай после рестарта", [], 781);
     assert.equal(h.runs.length, 2);
     assert.ok(h.runs[1].argv.includes("--session"));
     assert.ok(h.runs[1].argv.includes(rec.session_file));
     assert.ok(h.runs[1].argv.includes("Продолжай после рестарта"));
     assert.equal(h.state.getThread(9001)?.terminal_addr, "t2");
+  });
+
+  it("handles pending-thread comments (exact match, multi-match buttons, unknown project) and __home__ picker", async () => {
+    const root = tmpDir("herdr-tg-pending-");
+    const workdir = path.join(root, "repo");
+    const dataDir = path.join(root, "data");
+    fs.mkdirSync(workdir, { recursive: true });
+
+    const h = createHarness(workdir, dataDir);
+    h.config.projects["pricehub-awg-go"] = { cwd: path.join(workdir, "go"), keywords: ["pricehub"] };
+    h.config.projects["pricehub-awg-tools"] = { cwd: path.join(workdir, "tools"), keywords: ["pricehub"] };
+
+    // Post without match -> pending
+    await h.bridge.handleChannelPost(9100, 60, "Check sync status", []);
+    assert.ok(h.state.getPending(9100));
+
+    // Unknown comment -> clear reply + 🤔 reaction (never silent!)
+    await h.bridge.handleComment(9100, "nonexistent", [], 9101);
+    assert.ok(h.reactions.some((r) => r.messageId === 9101 && r.emoji === "🤔"));
+    assert.match(h.comments.at(-1)!.text, /не найден/);
+
+    // Multi-match ("pricehub") -> shows filtered buttons
+    await h.bridge.handleComment(9100, "pricehub", [], 9102);
+    const filteredButtons = h.comments.at(-1)!.buttons!;
+    assert.deepEqual(filteredButtons[0].map((b) => b.data), ["pick:9100:pricehub-awg-go", "pick:9100:pricehub-awg-tools"]);
+
+    // Exact single-match ("awg-go") -> launches immediately
+    await h.bridge.handleComment(9100, "awg-go", [], 9103);
+    assert.equal(h.runs.length, 1);
+    assert.equal(h.state.getThread(9100)?.project, "pricehub-awg-go");
+    assert.ok(h.reactions.some((r) => r.messageId === 9103 && r.emoji === "⚡"));
+
+    // __home__ picker launches in os.homedir()
+    await h.bridge.handleChannelPost(9200, 61, "Check something global", []);
+    await h.bridge.handleProjectPick(9200, "__home__");
+    assert.equal(h.runs.length, 2);
+    assert.equal(h.state.getThread(9200)?.project, "home");
+    assert.equal(h.runs[1].cwd, os.homedir());
   });
 });

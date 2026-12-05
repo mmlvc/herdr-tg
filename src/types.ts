@@ -67,6 +67,7 @@ export interface ThreadRecord {
   last_run_id?: string;
   status_msg_id?: number;
   status_updated_ms?: number;
+  last_user_msg_id?: number;
   created_at: string;
   updated_at: string;
 }
@@ -131,4 +132,6 @@ export interface TelegramClient {
   editComment(messageId: number, text: string, buttons?: InlineButton[][]): Promise<void>;
   sendPhotos(threadId: number, photos: Array<{ name: string; data: Buffer }>, caption?: string): Promise<void>;
   sendDocument(threadId: number, doc: { name: string; data: Buffer }, caption?: string): Promise<void>;
+  react?(messageId: number, emoji: string): Promise<void>;
+  sendTyping?(threadId: number): Promise<void>;
 }
