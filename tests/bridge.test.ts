@@ -287,10 +287,11 @@ describe("HerdrTgBridge E2E", () => {
     await h.bridge.handleChannelPost(9100, 60, "Check sync status", []);
     assert.ok(h.state.getPending(9100));
 
-    // Unknown comment -> clear reply + 🤔 reaction (never silent!)
+    // Unknown comment -> clear reply with inline project picker buttons + 🤔 reaction (never silent!)
     await h.bridge.handleComment(9100, "nonexistent", [], 9101);
     assert.ok(h.reactions.some((r) => r.messageId === 9101 && r.emoji === "🤔"));
     assert.match(h.comments.at(-1)!.text, /не найден/);
+    assert.ok((h.comments.at(-1)!.buttons?.length ?? 0) > 0);
 
     // Multi-match ("pricehub") -> shows filtered buttons
     await h.bridge.handleComment(9100, "pricehub", [], 9102);

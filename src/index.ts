@@ -20,10 +20,11 @@ function buildReplyMarkup(buttons?: InlineButton[][]) {
 }
 
 function createGrammyClient(bot: Bot, groupId: number): TelegramClient {
+  const replyParams = (threadId: number) => ({ message_id: threadId, allow_sending_without_reply: true });
   return {
     async sendComment(threadId: number, text: string, buttons?: InlineButton[][]): Promise<number> {
       const msg = await bot.api.sendMessage(groupId, text, {
-        message_thread_id: threadId,
+        reply_parameters: replyParams(threadId),
         reply_markup: buildReplyMarkup(buttons),
       });
       return msg.message_id;
@@ -37,7 +38,7 @@ function createGrammyClient(bot: Bot, groupId: number): TelegramClient {
       if (photos.length === 0) return;
       if (photos.length === 1) {
         await bot.api.sendPhoto(groupId, new InputFile(photos[0].data, photos[0].name), {
-          message_thread_id: threadId,
+          reply_parameters: replyParams(threadId),
           ...(caption ? { caption } : {}),
         });
         return;
@@ -49,20 +50,20 @@ function createGrammyClient(bot: Bot, groupId: number): TelegramClient {
           media: new InputFile(p.data, p.name),
           ...(idx === 0 && caption ? { caption } : {}),
         })),
-        { message_thread_id: threadId },
+        { reply_parameters: replyParams(threadId) },
       );
     },
     async sendDocument(threadId: number, doc: { name: string; data: Buffer }, caption?: string): Promise<void> {
       await bot.api.sendDocument(groupId, new InputFile(doc.data, doc.name), {
-        message_thread_id: threadId,
+        reply_parameters: replyParams(threadId),
         ...(caption ? { caption } : {}),
       });
     },
     async react(messageId: number, emoji: string): Promise<void> {
       await bot.api.setMessageReaction(groupId, messageId, [{ type: "emoji", emoji: emoji as any }]).catch(() => {});
     },
-    async sendTyping(threadId: number): Promise<void> {
-      await bot.api.sendChatAction(groupId, "typing", { message_thread_id: threadId }).catch(() => {});
+    async sendTyping(_threadId: number): Promise<void> {
+      await bot.api.sendChatAction(groupId, "typing").catch(() => {});
     },
   };
 }
@@ -184,7 +185,9 @@ async function runSetupMode(configPath?: string): Promise<void> {
     if (msg.chat.type !== "channel") {
       await ctx.reply(`\`\`\`yaml\n${snippet}\n\`\`\``, {
         parse_mode: "Markdown",
-        ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
+        ...(msg.message_thread_id
+          ? { reply_parameters: { message_id: msg.message_thread_id, allow_sending_without_reply: true } }
+          : {}),
       }).catch(() => {});
     }
   };

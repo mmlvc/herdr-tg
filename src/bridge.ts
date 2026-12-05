@@ -314,7 +314,8 @@ export class HerdrTgBridge {
         if (commentMsgId) await this.tg.react?.(commentMsgId, "🤔");
         await this.tg.sendComment(
           threadId,
-          `Проект «${trimmed || "?"}» не найден в config.yaml. Выбери кнопкой выше или укажи путь (например \`~/src/...\`).`,
+          `Этот пост ещё ждёт выбора проекта («${trimmed || "?"}» не найден в config.yaml). Выбери проект кнопкой ниже или укажи путь (например \`~/src/...\`):`,
+          this.buildProjectButtons(threadId, Object.keys(this.config.projects)),
         );
         return;
       }
