@@ -12,7 +12,7 @@
    `/mybots` → бот → `Bot Settings` → `Group Privacy` → **`Turn off`**.
 2. Создай **приватный канал** и включи в нём **Обсуждение / Комментарии** (привяжи новую приватную группу).
 3. Добавь бота администратором **и в канал, и в привязанную группу**.
-4. Узнай `channel_id`, `discussion_group_id`, `allowed_user_id` одной командой:
+4. Узнай `channel_id` и `discussion_group_id` одной командой:
    ```bash
    HERDR_TG_BOT_TOKEN="<токен>" ./deploy/run.sh --setup
    ```
@@ -42,7 +42,7 @@
 # На rh:
 # 1. Запиши токен в ~/.herdr-tg/.env:
 printf 'HERDR_TG_BOT_TOKEN="123456:..."\n' > ~/.herdr-tg/.env
-# 2. Впиши channel_id, discussion_group_id, allowed_user_id в ~/.herdr-tg/config.yaml
+# 2. Впиши channel_id и discussion_group_id в ~/.herdr-tg/config.yaml
 #    (или получи их через HERDR_TG_BOT_TOKEN=... ~/herdr-tg/deploy/run.sh --setup)
 # 3. Запусти сервис:
 systemctl --user enable --now herdr-tg

@@ -16,7 +16,6 @@ function createHarness(workdir: string, dataDir: string, defaultProject?: string
     bot_token: "123:abc",
     channel_id: -1001,
     discussion_group_id: -1002,
-    allowed_user_id: 77,
     hc_bin: "hc",
     data_dir: dataDir,
     herdr_space: "sp74656c656772616d0000000000000001",

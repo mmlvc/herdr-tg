@@ -147,7 +147,6 @@ async function runSetupMode(configPath?: string): Promise<void> {
   const bot = new Bot(token);
   let detectedChannelId: number | undefined;
   let detectedGroupId: number | undefined;
-  let detectedUserId: number | undefined;
 
   console.log("herdr-tg --setup mode active.");
   console.log("1. Send a test post into your private Telegram Channel (with Comments enabled).");
@@ -164,7 +163,6 @@ async function runSetupMode(configPath?: string): Promise<void> {
     } else if (msg.chat.type === "supergroup" || msg.chat.type === "group") {
       detectedGroupId = msg.chat.id;
     }
-    if (msg.from?.id && !msg.from.is_bot) detectedUserId = msg.from.id;
 
     const info = {
       chat_id: msg.chat.id,
@@ -181,7 +179,6 @@ async function runSetupMode(configPath?: string): Promise<void> {
       "Detected IDs for config.yaml:",
       `channel_id: ${detectedChannelId ?? -1000000000000}`,
       `discussion_group_id: ${detectedGroupId ?? -1000000000000}`,
-      `allowed_user_id: ${detectedUserId ?? 0}`,
     ].join("\n");
 
     if (msg.chat.type !== "channel") {
@@ -282,12 +279,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       return;
     }
 
-    // 2. Authorized comment inside a channel post's thread
-    const isAuthorized =
-      msg.from?.id === config.allowed_user_id ||
+    // 2. Comment inside a channel post's thread (all group members + anonymous admins; ignore third-party bots)
+    const isAnonymousChatSender =
       msg.sender_chat?.id === config.channel_id ||
       msg.sender_chat?.id === config.discussion_group_id;
-    if (!isAuthorized) return;
+    if (msg.from?.is_bot && !isAnonymousChatSender) return;
 
     const threadId = msg.message_thread_id ?? msg.reply_to_message?.message_id;
     if (!threadId) return;
@@ -310,8 +306,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   });
 
   bot.on("callback_query:data", async (ctx) => {
-    if (ctx.from?.id !== config.allowed_user_id) {
-      await ctx.answerCallbackQuery({ text: "Unauthorized" });
+    if (ctx.callbackQuery.message?.chat.id !== config.discussion_group_id) {
+      await ctx.answerCallbackQuery();
       return;
     }
     const data = ctx.callbackQuery.data;

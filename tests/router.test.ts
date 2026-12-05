@@ -7,7 +7,6 @@ const baseConfig: AppConfig = {
   bot_token: "123:abc",
   channel_id: -1001,
   discussion_group_id: -1002,
-  allowed_user_id: 42,
   hc_bin: "hc",
   data_dir: "/tmp/herdr-tg-test",
   default_engine: "pi",

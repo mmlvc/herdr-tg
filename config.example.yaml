@@ -7,9 +7,6 @@ channel_id: -1001234567890
 # Linked Discussion Group ID for channel comments (negative -100...)
 discussion_group_id: -1009876543210
 
-# Your personal Telegram numeric user ID (all other users are ignored)
-allowed_user_id: 123456789
-
 hc_bin: "hc"
 data_dir: "~/.herdr-tg"
 

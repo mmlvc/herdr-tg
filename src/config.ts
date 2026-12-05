@@ -60,10 +60,6 @@ export function loadConfig(filePath?: string): AppConfig {
   if (!Number.isInteger(discussionGroupId) || discussionGroupId === 0) {
     throw new Error("config.yaml: discussion_group_id must be a non-zero integer");
   }
-  const allowedUserId = Number(raw.allowed_user_id);
-  if (!Number.isInteger(allowedUserId) || allowedUserId <= 0) {
-    throw new Error("config.yaml: allowed_user_id must be a positive integer");
-  }
 
   const rawProjects = raw.projects;
   if (!rawProjects || typeof rawProjects !== "object" || Array.isArray(rawProjects)) {
@@ -108,7 +104,6 @@ export function loadConfig(filePath?: string): AppConfig {
     bot_token: botToken,
     channel_id: channelId,
     discussion_group_id: discussionGroupId,
-    allowed_user_id: allowedUserId,
     hc_bin: typeof raw.hc_bin === "string" && raw.hc_bin.trim() ? raw.hc_bin.trim() : "hc",
     data_dir: path.resolve(resolveHomePath(rawDataDir)),
     ...(herdrSpace ? { herdr_space: herdrSpace } : {}),

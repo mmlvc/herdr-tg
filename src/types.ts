@@ -15,7 +15,6 @@ export interface AppConfig {
   bot_token: string;
   channel_id: number;
   discussion_group_id: number;
-  allowed_user_id: number;
   hc_bin: string;
   data_dir: string;
   herdr_space?: string;
