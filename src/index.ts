@@ -1,13 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Bot, InputFile, type Context } from "grammy";
+import { Bot, GrammyError, InputFile, type Context } from "grammy";
 import { parse as parseYaml } from "yaml";
 import { HerdrTgBridge } from "./bridge.ts";
 import { expandEnvVars, loadConfig, resolveConfigPath } from "./config.ts";
 import { RealHcClient } from "./hc.ts";
 import { StateStore } from "./state.ts";
 import type { InlineButton, TelegramClient } from "./types.ts";
+import { formatTelegram, splitFormattedTelegram } from "./telegram-format.ts";
 import { transcribeAudioFile } from "./voice.ts";
 
 function buildReplyMarkup(buttons?: InlineButton[][]) {
@@ -19,19 +20,31 @@ function buildReplyMarkup(buttons?: InlineButton[][]) {
   };
 }
 
-function createGrammyClient(bot: Bot, groupId: number): TelegramClient {
+export function createGrammyClient(bot: Bot, groupId: number, channelId: number): TelegramClient {
   const replyParams = (threadId: number) => ({ message_id: threadId, allow_sending_without_reply: true });
   return {
     async sendComment(threadId: number, text: string, buttons?: InlineButton[][]): Promise<number> {
-      const msg = await bot.api.sendMessage(groupId, text, {
-        reply_parameters: replyParams(threadId),
-        reply_markup: buildReplyMarkup(buttons),
-      });
-      return msg.message_id;
+      let firstId: number | undefined;
+      for (const chunk of splitFormattedTelegram(text)) {
+        const options = {
+          reply_parameters: replyParams(threadId),
+          reply_markup: firstId === undefined ? buildReplyMarkup(buttons) : undefined,
+        };
+        const msg = await bot.api.sendMessage(groupId, chunk.text, { ...options, entities: chunk.entities })
+          .catch((err: unknown) => {
+            if (!(err instanceof GrammyError) || err.error_code !== 400 || !/entit/i.test(err.description)) throw err;
+            return bot.api.sendMessage(groupId, chunk.text, options);
+          });
+        firstId ??= msg.message_id;
+      }
+      if (firstId === undefined) throw new Error("Cannot send an empty Telegram comment");
+      return firstId;
     },
     async editComment(messageId: number, text: string, buttons?: InlineButton[][]): Promise<void> {
-      await bot.api.editMessageText(groupId, messageId, text, {
-        reply_markup: buildReplyMarkup(buttons),
+      const formatted = formatTelegram(text);
+      await bot.api.editMessageText(groupId, messageId, formatted.text, {
+        entities: formatted.entities,
+        reply_markup: buildReplyMarkup(buttons) ?? { inline_keyboard: [] },
       });
     },
     async sendPhotos(threadId: number, photos: Array<{ name: string; data: Buffer }>, caption?: string): Promise<void> {
@@ -62,8 +75,15 @@ function createGrammyClient(bot: Bot, groupId: number): TelegramClient {
     async react(messageId: number, emoji: string): Promise<void> {
       await bot.api.setMessageReaction(groupId, messageId, [{ type: "emoji", emoji: emoji as any }]).catch(() => {});
     },
-    async sendTyping(_threadId: number): Promise<void> {
-      await bot.api.sendChatAction(groupId, "typing").catch(() => {});
+    async reactChannel(channelMsgId: number, emoji: string): Promise<void> {
+      await bot.api.setMessageReaction(channelId, channelMsgId, [{ type: "emoji", emoji: emoji as any }]).catch(() => {});
+    },
+    async sendTyping(threadId: number): Promise<void> {
+      await bot.api.sendChatAction(groupId, "typing", { message_thread_id: threadId }).catch((err: unknown) => {
+        if (err instanceof GrammyError && err.error_code === 400 && /thread|topic|forum/i.test(err.description)) {
+          return bot.api.sendChatAction(groupId, "typing").catch(() => {});
+        }
+      });
     },
   };
 }
@@ -234,7 +254,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   const bot = new Bot(config.bot_token);
   const state = new StateStore(config.data_dir);
   const hc = new RealHcClient(config.hc_bin);
-  const tg = createGrammyClient(bot, config.discussion_group_id);
+  const tg = createGrammyClient(bot, config.discussion_group_id, config.channel_id);
   const bridge = new HerdrTgBridge(config, state, hc, tg);
 
   const albumBuffers = new Map<string, MediaGroupBuffer>();
@@ -245,11 +265,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
     // 1. Automatic forward from the linked channel = new channel post -> new Herdr terminal
     if (msg.is_automatic_forward && msg.sender_chat?.id === config.channel_id) {
-      void tg.react?.(msg.message_id, "👀");
+      const channelMsgId = msg.forward_origin?.type === "channel" ? msg.forward_origin.message_id : undefined;
       const media = await downloadInboundMedia(bot, config.bot_token, downloadsDir, ctx, transcribeOpts)
         .catch(() => ({ attachments: [], transcripts: [] }));
       const text = combineTextAndTranscripts(msg.text || msg.caption || "", media.transcripts);
-      const channelMsgId = msg.forward_origin?.type === "channel" ? msg.forward_origin.message_id : undefined;
 
       if (msg.media_group_id) {
         const key = msg.media_group_id;
@@ -305,7 +324,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     const text = combineTextAndTranscripts(rawText, media.transcripts);
     if (!text && media.attachments.length === 0) return;
 
-    await bridge.handleComment(threadId, text, media.attachments, msg.message_id);
+    const replyChannelMsgId =
+      msg.reply_to_message?.is_automatic_forward && msg.reply_to_message.forward_origin?.type === "channel"
+        ? msg.reply_to_message.forward_origin.message_id
+        : undefined;
+
+    await bridge.handleComment(threadId, text, media.attachments, msg.message_id, replyChannelMsgId);
   });
 
   bot.on("callback_query:data", async (ctx) => {
@@ -320,10 +344,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       await bridge.handleProjectPick(Number(pickMatch[1]), pickMatch[2]);
       return;
     }
-    const actMatch = data.match(/^act:(\d+):(approve|stop)$/);
+    const switchMatch = data.match(/^switch:(\d+):(.+)$/);
+    if (switchMatch) {
+      await ctx.answerCallbackQuery({ text: `Переключаю на #${switchMatch[2]}` });
+      await bridge.handleProjectSwitch(Number(switchMatch[1]), switchMatch[2]);
+      return;
+    }
+    const actMatch = data.match(/^act:(\d+):(approve(?:_session|_project)?|stop)$/);
     if (actMatch) {
       await ctx.answerCallbackQuery({ text: actMatch[2] });
-      await bridge.handleActionButton(Number(actMatch[1]), actMatch[2] as "approve" | "stop");
+      await bridge.handleActionButton(Number(actMatch[1]), actMatch[2] as "approve" | "approve_session" | "approve_project" | "stop");
       return;
     }
     await ctx.answerCallbackQuery();
@@ -335,6 +365,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
   const abort = new AbortController();
   const shutdown = () => {
+    bridge.stopAllTyping();
     abort.abort();
     void bot.stop();
   };
@@ -347,6 +378,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       console.error(`terminal update error (${addr}):`, err);
     });
   }, abort.signal);
+
+  await bot.api.setMyCommands([
+    { command: "cd", description: "Перезапустить тред в другом проекте" },
+    { command: "close", description: "Закрыть тред и терминал в Herdr" },
+    { command: "stop", description: "Остановить текущий ход (interrupt)" },
+    { command: "screen", description: "Показать экран терминала" },
+    { command: "id", description: "Показать ID канала, группы и треда" },
+  ]).catch((err) => {
+    console.error("setMyCommands failed:", err);
+  });
 
   console.log(`herdr-tg listening (channel=${config.channel_id}, group=${config.discussion_group_id})`);
   await bot.start({ drop_pending_updates: false });

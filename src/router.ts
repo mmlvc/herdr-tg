@@ -10,7 +10,7 @@ function wrapPipelinePrompt(pipeline: "investigate" | "fix" | "build", auto: boo
     return `Immediately call tool \`team_run\` with action="start", team="investigate", and a complete self-contained \`task\` compiled from this request. Do NOT ask clarifying questions.\n\nRequest:\n${body}`;
   }
   if (pipeline === "fix") {
-    return `Immediately call tool \`team_run\` with action="start", team="fix"${auto ? ", auto=true" : ""}, and a complete self-contained \`task\` compiled from this request. Do NOT ask clarifying questions.\n\nRequest:\n${body}`;
+    return `Immediately call tool \`team_run\` with action="start", team="fix"${auto ? ", auto=true" : ", auto=false"}, and a complete self-contained \`task\` compiled from this request. Do NOT ask clarifying questions.\n\nRequest:\n${body}`;
   }
   return `Immediately call tool \`team_run\` with action="start", team="build", and a complete self-contained \`task\` compiled from this request so the plan is prepared for review.\n\nRequest:\n${body}`;
 }
@@ -30,7 +30,7 @@ export function parsePost(rawText: string, config: AppConfig): ParsedPost {
       return lead ? " " : "";
     }
     return full;
-  }).replace(/\s{2,}/g, " ").trim();
+  }).trim();
 
   // Match keywords if no explicit #tag
   let project = explicitProject;
@@ -43,10 +43,13 @@ export function parsePost(rawText: string, config: AppConfig): ParsedPost {
       if (kws.some((kw) => {
         const k = kw.trim().toLowerCase();
         if (!k) return false;
-        if (/^[a-z0-9_-]+$/i.test(k)) {
+        if (/\s/.test(k)) {
+          return lowerText.includes(k);
+        }
+        if (/^[a-z0-9_-]+$/i.test(k) || k.length <= 3) {
           return new RegExp(`(^|[^\\p{L}\\p{N}_-])${escapeRegExp(k)}(?=$|[^\\p{L}\\p{N}_-])`, "iu").test(lowerText);
         }
-        return lowerText.includes(k);
+        return new RegExp(`(^|[^\\p{L}\\p{N}_-])${escapeRegExp(k)}`, "iu").test(lowerText);
       })) {
         matchedByKw.push(alias);
       }
@@ -71,6 +74,7 @@ export function parsePost(rawText: string, config: AppConfig): ParsedPost {
   const buildMatch = working.match(/^\/build(?:\s+([\s\S]*))?$/i);
   const agyMatch = working.match(/^agy(?:\s+([\s\S]*))?$/i);
   const claudeMatch = working.match(/^claude(?:\s+([\s\S]*))?$/i);
+  const codexMatch = working.match(/^codex(?:\s+([\s\S]*))?$/i);
   const piMatch = working.match(/^pi(?:\s+([\s\S]*))?$/i);
   const cmdMatch = working.match(/^!\s*([\s\S]+)$/);
 
@@ -98,6 +102,9 @@ export function parsePost(rawText: string, config: AppConfig): ParsedPost {
   } else if (claudeMatch) {
     engine = "claude";
     prompt = (claudeMatch[1] ?? "").trim();
+  } else if (codexMatch) {
+    engine = "codex";
+    prompt = (codexMatch[1] ?? "").trim();
   } else if (piMatch) {
     engine = "pi";
     prompt = (piMatch[1] ?? "").trim();
@@ -143,6 +150,16 @@ export function buildEngineArgv(
   if (engine === "claude") {
     const extra = opts.project.claude_args ?? opts.config.claude_args;
     return ["claude", ...extra, ...(opts.resume ? ["-c"] : []), ...(prompt ? [prompt] : [])];
+  }
+  if (engine === "codex") {
+    const extra = opts.project.codex_args ?? opts.config.codex_args;
+    const needsNoDaemon = !extra.includes("--no-daemon") && !extra.includes("--remote");
+    const flags = needsNoDaemon ? ["--no-daemon", ...extra] : [...extra];
+    const promptArgs = prompt ? (prompt.startsWith("-") ? ["--", prompt] : [prompt]) : [];
+    if (opts.resume) {
+      return ["codex", "resume", ...flags, "--last", ...promptArgs];
+    }
+    return ["codex", ...flags, ...promptArgs];
   }
   return ["bash", "-lc", prompt || "zsh"];
 }

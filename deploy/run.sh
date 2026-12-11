@@ -9,6 +9,13 @@ if [ -d "$HOME/.nvm/versions/node" ]; then
   fi
 fi
 
+if [ -f "$HOME/.pi/agent/providers.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$HOME/.pi/agent/providers.env"
+  set +a
+fi
+
 if [ -f "$HOME/.herdr-tg/.env" ]; then
   set -a
   # shellcheck disable=SC1091

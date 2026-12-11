@@ -13,11 +13,14 @@ data_dir: "~/.herdr-tg"
 # Herdr Desktop Space ID for auto-opening spawned tabs (defaults to dedicated "Telegram" space; set "off" to keep headless)
 # herdr_space: "sp74656c656772616d0000000000000001"
 
-# Default CLI launched on a new post without prefix: pi | agy | claude | cmd
+# Default CLI launched on a new post without prefix: pi | agy | claude | codex | cmd
 default_engine: "pi"
 pi_args: []
 agy_args: ["--dangerously-skip-permissions"]
 claude_args: []
+# `--no-daemon` is added automatically for Herdr terminal isolation (unless `--remote` is set).
+# Optional flags: ["-a", "never", "-s", "workspace-write"] or ["--dangerously-bypass-approvals-and-sandbox"]
+codex_args: []
 
 # Optional voice transcription (transcribes voice messages from Telegram into text)
 # openai_api_key: "${OPENAI_API_KEY}"
@@ -31,8 +34,10 @@ claude_args: []
 projects:
   open-jam:
     cwd: "/home/maksim/Projects/open-jam"
+    description: "Interactive board, stickers, and canvas workspace"
     keywords: ["jam", "board", "canvas", "доска", "стикер"]
 
   hermes-health:
     cwd: "/home/maksim/Projects/hermes-health"
+    description: "Google Health API integration for health-coach"
     keywords: ["health", "hermes"]

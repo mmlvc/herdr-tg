@@ -4,7 +4,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { AppConfig, EngineKind, ProjectConfig } from "./types.ts";
 
-const VALID_ENGINES = new Set<EngineKind>(["pi", "agy", "claude", "cmd"]);
+const VALID_ENGINES = new Set<EngineKind>(["pi", "agy", "claude", "codex", "cmd"]);
 export const DEFAULT_HERDR_SPACE = "sp74656c656772616d0000000000000001";
 
 export function normalizeHerdrSpace(raw: unknown): string | undefined {
@@ -76,6 +76,7 @@ export function loadConfig(filePath?: string): AppConfig {
     const machine = typeof p.machine === "string" && p.machine.trim() ? p.machine.trim() : undefined;
     projects[alias] = {
       cwd: machine ? rawCwd : path.resolve(resolveHomePath(rawCwd)),
+      ...(typeof p.description === "string" && p.description.trim() ? { description: p.description.trim() } : {}),
       ...(machine ? { machine } : {}),
       ...(p.herdr_space !== undefined ? { herdr_space: normalizeHerdrSpace(p.herdr_space) ?? "" } : {}),
       ...(Array.isArray(p.keywords) ? { keywords: strArr(p.keywords) } : {}),
@@ -83,6 +84,7 @@ export function loadConfig(filePath?: string): AppConfig {
       ...(Array.isArray(p.pi_args) ? { pi_args: strArr(p.pi_args) } : {}),
       ...(Array.isArray(p.agy_args) ? { agy_args: strArr(p.agy_args) } : {}),
       ...(Array.isArray(p.claude_args) ? { claude_args: strArr(p.claude_args) } : {}),
+      ...(Array.isArray(p.codex_args) ? { codex_args: strArr(p.codex_args) } : {}),
     };
   }
 
@@ -116,6 +118,7 @@ export function loadConfig(filePath?: string): AppConfig {
     pi_args: strArr(raw.pi_args),
     agy_args: strArr(raw.agy_args),
     claude_args: strArr(raw.claude_args),
+    codex_args: strArr(raw.codex_args),
     projects,
   };
 }

@@ -1,7 +1,8 @@
-export type EngineKind = "pi" | "agy" | "claude" | "cmd";
+export type EngineKind = "pi" | "agy" | "claude" | "codex" | "cmd";
 
 export interface ProjectConfig {
   cwd: string;
+  description?: string;
   machine?: string;
   herdr_space?: string;
   keywords?: string[];
@@ -9,6 +10,7 @@ export interface ProjectConfig {
   pi_args?: string[];
   agy_args?: string[];
   claude_args?: string[];
+  codex_args?: string[];
 }
 
 export interface AppConfig {
@@ -27,6 +29,7 @@ export interface AppConfig {
   pi_args: string[];
   agy_args: string[];
   claude_args: string[];
+  codex_args: string[];
   projects: Record<string, ProjectConfig>;
 }
 
@@ -69,6 +72,8 @@ export interface ThreadRecord {
   status_msg_id?: number;
   status_updated_ms?: number;
   last_user_msg_id?: number;
+  initial_text?: string;
+  initial_attachments?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -110,6 +115,7 @@ export interface HcClient {
   send(address: string, text: string, force?: boolean): Promise<void>;
   interrupt(address: string): Promise<void>;
   kill(address: string): Promise<void>;
+  rm(address: string): Promise<void>;
   read(address: string, lines?: number): Promise<string>;
   put(address: string, localPath: string): Promise<string>;
   ensureDir(dirPath: string, machine?: string): Promise<void>;
@@ -134,5 +140,6 @@ export interface TelegramClient {
   sendPhotos(threadId: number, photos: Array<{ name: string; data: Buffer }>, caption?: string): Promise<void>;
   sendDocument(threadId: number, doc: { name: string; data: Buffer }, caption?: string): Promise<void>;
   react?(messageId: number, emoji: string): Promise<void>;
+  reactChannel?(channelMsgId: number, emoji: string): Promise<void>;
   sendTyping?(threadId: number): Promise<void>;
 }

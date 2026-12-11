@@ -97,6 +97,13 @@ export class RealHcClient implements HcClient {
     }
   }
 
+  async rm(address: string): Promise<void> {
+    const res = await execHc(this.bin, ["rm", "--json", address], 15_000);
+    if (res.code !== 0) {
+      throw new Error(`hc rm ${address} failed (${res.code}): ${res.stderr.trim() || res.stdout.trim()}`);
+    }
+  }
+
   async read(address: string, lines = 80): Promise<string> {
     const res = await execHc(this.bin, ["read", "--json", "--lines", String(lines), address], 15_000);
     if (res.code !== 0) {
